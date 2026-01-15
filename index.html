@@ -97,13 +97,13 @@
             body: JSON.stringify(payload),
           });
 
-          // Try to parse JSON, but fall back to text for HTML/error pages
+          // Read response text once, then try to parse JSON to avoid "body stream already read"
           let json = null;
+          const txt = await res.text();
           try {
-            json = await res.json();
+            json = JSON.parse(txt);
           } catch (parseErr) {
-            const txt = await res.text();
-            // if server returned HTML or plain text, include it in error
+            // if server returned HTML or plain text and the response indicates error, include it
             if (!res.ok) throw new Error('Unexpected response: ' + txt.slice(0,200));
             // success but non-JSON body — fabricate minimal json
             json = { id: Date.now().toString() };
