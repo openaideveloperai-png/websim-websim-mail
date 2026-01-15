@@ -27,8 +27,27 @@ export async function post(req, res) {
     }
     const SENDGRID_API_KEY = process.env.SENDGRID_API_KEY;
     if (!SENDGRID_API_KEY) {
-      res.writeHead(500, {'Content-Type':'application/json'});
-      res.end(JSON.stringify({ error:'SENDGRID_API_KEY not configured' }));
+      // No SendGrid key — simulate a successful send to avoid HTML/404 responses during development.
+      // Optionally persist a "sent" record to Websim server if WEBSIM_SERVER_KEY is configured.
+      const simulatedId = Date.now().toString();
+      try {
+        if (process.env.WEBSIM_SERVER_KEY) {
+          await fetch(`https://${process.env.WEBSIM_HOST || req.headers.host}/api/records/create`, {
+            method: 'POST',
+            headers: { 'Content-Type':'application/json', 'Authorization': `Bearer ${process.env.WEBSIM_SERVER_KEY}` },
+            body: JSON.stringify({
+              type: 'email',
+              folder: 'sent',
+              to, subject, body: textBody, ts: new Date().toISOString()
+            })
+          });
+        }
+      } catch (e) {
+        console.error('Failed to persist simulated sent record', e);
+      }
+
+      res.writeHead(200, {'Content-Type':'application/json'});
+      res.end(JSON.stringify({ ok: true, id: simulatedId, simulated: true }));
       return;
     }
     const sender = from || ('no-reply@' + (process.env.SENDER_DOMAIN || (req.headers && req.headers.host) || 'localhost'));
