@@ -81,11 +81,13 @@
       async function sendEmail(e) {
         e.preventDefault();
         const fd = new FormData(e.target);
+        // prefer form from -> signed-in user email -> function@<subdomain>
+        const fallbackFrom = (user && user.email) ? user.email : ('function@' + window.location.hostname);
         const payload = {
           to: fd.get('to'),
           subject: fd.get('subject'),
           body: fd.get('body'),
-          from: fd.get('from') || 'no-reply@' + window.location.hostname
+          from: fd.get('from') || fallbackFrom
         };
         setLoading(true);
         try {
@@ -94,8 +96,20 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
           });
-          const json = await res.json();
-          if (!res.ok) throw new Error(json.error||'send failed');
+
+          // Try to parse JSON, but fall back to text for HTML/error pages
+          let json = null;
+          try {
+            json = await res.json();
+          } catch (parseErr) {
+            const txt = await res.text();
+            // if server returned HTML or plain text, include it in error
+            if (!res.ok) throw new Error('Unexpected response: ' + txt.slice(0,200));
+            // success but non-JSON body — fabricate minimal json
+            json = { id: Date.now().toString() };
+          }
+
+          if (!res.ok) throw new Error((json && json.error) ? json.error : 'send failed');
           // optimistic add to sent
           setSent(s => [{ id: json.id||Date.now().toString(), to:payload.to, subject:payload.subject, body:payload.body, ts:new Date().toISOString() }, ...s]);
           e.target.reset();
@@ -160,7 +174,8 @@
               h('div',{class:'composer'},
                 h('form',{onSubmit:sendEmail, style:{display:'flex',flexDirection:'column',gap:8}},
                   h('div',{style:{display:'flex',gap:8}},
-                    h('input',{name:'from',placeholder:'from (optional)',value:user?.email || '', onInput:()=>{}, style:{flex:1}}),
+                    // use defaultValue so user can edit; default to signed-in email if available
+                    h('input',{name:'from',placeholder:'from (optional)',defaultValue:user?.email || '', style:{flex:1}}),
                     h('input',{name:'to',placeholder:'to', required:true, style:{flex:1}})
                   ),
                   h('input',{name:'subject',placeholder:'subject'}),
