@@ -48,9 +48,19 @@ export async function post(req, res) {
     });
 
     if (!sgRes.ok) {
-      const errText = await sgRes.text();
+      // Read response body and propagate useful debugging info.
+      const contentType = sgRes.headers.get('content-type') || '';
+      const raw = await sgRes.text().catch(()=>'<no body>');
+      // Keep a safe, limited snippet for responses that may be large or HTML.
+      const snippet = raw.length > 400 ? raw.slice(0,400) + '... (truncated)' : raw;
+      console.error('SendGrid failure', { status: sgRes.status, contentType, snippet });
       res.writeHead(502, {'Content-Type':'application/json'});
-      res.end(JSON.stringify({ error:'SendGrid error', detail: errText }));
+      res.end(JSON.stringify({
+        error: 'SendGrid error',
+        status: sgRes.status,
+        content_type: contentType,
+        detail_snippet: snippet
+      }));
       return;
     }
 
