@@ -1,0 +1,196 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Websim Mail</title>
+  <script type="importmap">
+  {
+    "imports": {
+      "preact": "https://esm.sh/preact@10.16.0",
+      "preact/hooks": "https://esm.sh/preact@10.16.0/hooks",
+      "nipplejs": "https://esm.sh/nipplejs@0.9.0"
+    }
+  }
+  </script>
+  <style>
+    :root{--bg:#f6f7fb;--card:#fff;--muted:#6b7280;--accent:#0ea5a4}
+    html,body,#app{height:100%;margin:0;font-family:Inter,system-ui,Arial;background:var(--bg)}
+    .app{display:flex;flex-direction:column;height:100%;gap:12px;padding:12px;box-sizing:border-box}
+    .top{display:flex;align-items:center;justify-content:space-between}
+    .brand{font-weight:700;color:#0f172a}
+    .main{display:flex;gap:12px;flex:1}
+    .panel{background:var(--card);border-radius:10px;padding:10px;box-shadow:0 1px 3px rgba(2,6,23,0.06);overflow:auto}
+    .left{width:260px;display:flex;flex-direction:column;gap:8px}
+    .composer,.viewer{flex:1;display:flex;flex-direction:column;gap:8px}
+    input,textarea,button,select{font:inherit}
+    .list-item{padding:8px;border-radius:8px;cursor:pointer;display:flex;flex-direction:column}
+    .list-item:hover{background:#f1f5f9}
+    .meta{display:flex;justify-content:space-between;font-size:12px;color:var(--muted)}
+    .toolbar{display:flex;gap:8px}
+    .btn{background:var(--accent);color:#fff;border:none;padding:8px 12px;border-radius:8px;cursor:pointer}
+    .btn.secondary{background:#eef2ff;color:#111}
+    .small{font-size:13px;color:var(--muted)}
+    .spacer{flex:1}
+    .login{display:flex;gap:8px;align-items:center}
+    @media (max-width:700px){.main{flex-direction:column}.left{width:auto}}
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+
+  <script type="module">
+    import { h, render } from 'preact';
+    import { useState, useEffect, useRef } from 'preact/hooks';
+
+    // Simple auth: magic link / password stub. This UI assumes you will wire a real auth later.
+    function App() {
+      const [user, setUser] = useState(null);
+      const [inbox, setInbox] = useState([]);
+      const [sent, setSent] = useState([]);
+      const [selected, setSelected] = useState(null);
+      const [folder, setFolder] = useState('inbox');
+      const [loading, setLoading] = useState(false);
+      const pollRef = useRef(null);
+
+      useEffect(() => {
+        // initial load
+        fetchLists();
+        // poll for new messages every 6s (replace with websocket if available)
+        pollRef.current = setInterval(fetchLists, 6000);
+        return () => clearInterval(pollRef.current);
+      }, []);
+
+      async function fetchLists() {
+        try {
+          const r = await fetch('/api/messages');
+          if (!r.ok) return;
+          const j = await r.json();
+          setInbox(j.inbox || []);
+          setSent(j.sent || []);
+          if (selected) {
+            const all = [...(j.inbox||[]),...(j.sent||[])];
+            const found = all.find(m=>m.id===selected.id);
+            setSelected(found||null);
+          }
+        } catch (err) {
+          console.warn(err);
+        }
+      }
+
+      async function sendEmail(e) {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const payload = {
+          to: fd.get('to'),
+          subject: fd.get('subject'),
+          body: fd.get('body'),
+          from: fd.get('from') || 'no-reply@' + window.location.hostname
+        };
+        setLoading(true);
+        try {
+          const res = await fetch('/api/send', {
+            method:'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          const json = await res.json();
+          if (!res.ok) throw new Error(json.error||'send failed');
+          // optimistic add to sent
+          setSent(s => [{ id: json.id||Date.now().toString(), to:payload.to, subject:payload.subject, body:payload.body, ts:new Date().toISOString() }, ...s]);
+          e.target.reset();
+          setFolder('sent');
+        } catch (err) {
+          alert('Send failed: ' + err.message);
+        } finally {
+          setLoading(false);
+        }
+      }
+
+      async function loginMagic(e) {
+        e.preventDefault();
+        const email = e.target.email.value;
+        if (!email) return alert('Enter email');
+        // trigger magic link / or simple passwordless flow. For demo we store email in localStorage
+        localStorage.setItem('ws_user_email', email);
+        setUser({ email });
+      }
+
+      useEffect(() => {
+        const stored = localStorage.getItem('ws_user_email');
+        if (stored) setUser({ email: stored });
+      }, []);
+
+      function formatDate(ts){ if(!ts) return ''; const d=new Date(ts); return d.toLocaleString(); }
+
+      return (
+        h('div',{class:'app'},
+          h('div',{class:'top'},
+            h('div',{class:'brand'}, 'Websim Mail'),
+            user ? h('div',{class:'login'}, [
+              h('div',{class:'small'}, user.email),
+              h('button',{class:'btn secondary', onClick:()=>{ localStorage.removeItem('ws_user_email'); setUser(null); }}, 'Logout')
+            ]) :
+            h('form',{onSubmit:loginMagic, style:{display:'flex',gap:8,alignItems:'center'}}, [
+              h('input',{name:'email',placeholder:'you@example.com',required:true}),
+              h('button',{class:'btn', type:'submit'}, 'Sign in')
+            ])
+          ),
+          h('div',{class:'main'},
+            h('div',{class:'panel left'},
+              h('div',{style:{display:'flex',gap:8,alignItems:'center',marginBottom:6}},
+                h('button',{class:'btn', onClick:()=>setFolder('inbox')}, 'Inbox'),
+                h('button',{class:'btn secondary', onClick:()=>setFolder('sent')}, 'Sent'),
+                h('div',{class:'spacer'}),
+                h('div',{class:'small'}, 'Domain: ' + window.location.hostname)
+              ),
+              h('div',{},
+                (folder==='inbox' ? inbox : sent).map(m =>
+                  h('div',{key:m.id,class:'list-item',onClick:()=>{setSelected(m)}},
+                    h('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center'}},
+                      h('div',null, h('strong',null,m.subject||'(no subject)')),
+                      h('div',null, h('div',{class:'small'}, formatDate(m.ts)))
+                    ),
+                    h('div',{class:'small'}, folder==='inbox' ? (m.from || m.sender || '') : (m.to || ''))
+                  )
+                )
+              )
+            ),
+            h('div',{class:'panel', style:{flex:1,display:'flex',flexDirection:'column'}},
+              h('div',{class:'composer'},
+                h('form',{onSubmit:sendEmail, style:{display:'flex',flexDirection:'column',gap:8}},
+                  h('div',{style:{display:'flex',gap:8}},
+                    h('input',{name:'from',placeholder:'from (optional)',value:user?.email || '', onInput:()=>{}, style:{flex:1}}),
+                    h('input',{name:'to',placeholder:'to', required:true, style:{flex:1}})
+                  ),
+                  h('input',{name:'subject',placeholder:'subject'}),
+                  h('textarea',{name:'body',placeholder:'message',rows:6}),
+                  h('div',{style:{display:'flex',gap:8}},
+                    h('button',{class:'btn',type:'submit',disabled:loading}, loading ? 'Sending...' : 'Send'),
+                    h('button',{type:'button',class:'btn secondary', onClick:()=>{ document.querySelector('form').reset(); }}, 'Clear'),
+                    h('div',{class:'spacer'}),
+                    h('div',{class:'small'}, 'Realtime: polling')
+                  )
+                )
+              ),
+              h('div',{class:'viewer panel', style:{marginTop:10,flex:1}},
+                selected ? h('div',{},
+                  h('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center'}},
+                    h('div',null, h('strong',null, selected.subject || '(no subject)')),
+                    h('div',{class:'small'}, formatDate(selected.ts))
+                  ),
+                  h('div',{class:'small',style:{marginTop:6,marginBottom:8}}, (selected.from || selected.sender || '') + (selected.to ? ' → ' + selected.to : '')),
+                  h('div',null, selected.body || selected.text || '(no body)')
+                ) : h('div',{class:'small'}, 'Select a message to read')
+              )
+            )
+          )
+        )
+      );
+    }
+
+    render(h(App,{}), document.getElementById('app'));
+  </script>
+<script defer src="https://static.cloudflareinsights.com/beacon.min.js/v8c78df7c7c0f484497ecbca7046644da1771523124516" integrity="sha512-8DS7rgIrAmghBFwoOTujcf6D9rXvH8xm8JQ1Ja01h9QX8EzXldiszufYa4IFfKdLUKTTrnSFXLDkUEOTrZQ8Qg==" data-cf-beacon='{"version":"2024.11.0","token":"4c6229722a6346bc8eb5cb0e5eae5d41","server_timing":{"name":{"cfCacheStatus":true,"cfEdge":true,"cfExtPri":true,"cfL4":true,"cfOrigin":true,"cfSpeedBrain":true},"location_startswith":null}}' crossorigin="anonymous"></script>
+</body>
+</html>
